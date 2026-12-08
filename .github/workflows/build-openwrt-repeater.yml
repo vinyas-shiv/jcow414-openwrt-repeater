@@ -12,7 +12,7 @@ on:
         required: true
         default: 'jcow414-main'
       release_tag:
-        description: 'Optional GitHub Release tag to publish (e.g. v2.0.0)'
+        description: 'Optional GitHub Release tag to publish (e.g. v2.0.1)'
         required: false
         default: ''
       publish_from_run_id:
@@ -104,7 +104,15 @@ jobs:
             echo "FATAL: Expected no-mips16 in glib2 Makefile!"
             exit 1
           fi
-          echo "[+] All 9 strict Kconfig & Makefile stability assertions passed!"
+          if ! grep -q "prefer_offload_fw=0" ./files/etc/modules.conf; then
+            echo "FATAL: Expected prefer_offload_fw=0 in files/etc/modules.conf!"
+            exit 1
+          fi
+          if grep -q "Could not set the interface flags" package/network/config/wifi-scripts/files/usr/share/hostap/common.uc; then
+            echo "FATAL: Expected RTM_SETLINK empty-ACK fix in common.uc!"
+            exit 1
+          fi
+          echo "[+] All 11 strict Kconfig, PA-firmware & ucode RTM_SETLINK assertions passed!"
 
       - name: Download Sources
         working-directory: openwrt
@@ -160,10 +168,12 @@ jobs:
           printf '## Sercomm JCOW414 OpenWrt Wireless Repeater Firmware (%s)\n\n' "$RELEASE_TAG" > release_notes.md
           printf 'Audited split-radio Wireless Range Extender / Repeater firmware for the **Sercomm JCOW414** (`airoha/en7528`, `jiofiber_jcow414`), compiled in [Workflow Run #%s](https://github.com/%s/actions/runs/%s).\n\n' "$SOURCE_RUN_ID" "$GITHUB_REPOSITORY" "$SOURCE_RUN_ID" >> release_notes.md
           cat << 'NOTESEOF' >> release_notes.md
-          ### Hardware & Stability Safeguards Included
-          - **2.4 GHz RF PA Thermal Protection (`<= 14 dBm`)**: Enforces a 14 dBm (25 mW) ceiling + `beacon_int=200` on `MT7592N` (`mt7603e`) and 18 dBm on 5 GHz `MT7613BEN`/`MT7663` via `99-jcow414-repeater` and `90-eeprom-pa-guard` (compensating for the absence of stock EcoNet's proprietary `ds_tssi` governor).
-          - **5 GHz `MT7663` Client (STA) Stability**: Bundles `kmod-mt7663-firmware-sta` (`mt7663pr2h.bin`), unlocks `channel='auto'`, sets `pcie_aspm=off` in Device Tree `bootargs`, disables IEEE 802.11 `power_save` on STA hotplug (`95-mt76-sta-nosleep`), and runs a 2-minute RAM-only `repeater-watchdog.sh`.
-          - **Cooler Idle Operation & Pure 32-bit MIPS32r2**: Disables unused `&xpon` / `&xpon_phy` optical hardware in DTSI (~1.5-2 W less board heat), builds pure 32-bit MIPS32 instructions (`CONFIG_USE_MIPS16` disabled), omits NAS/GPON/DoH bloat, and includes `uboot-envtools` + `/usr/sbin/jcow414-bootbank.sh`.
+          ### Hardware-Verified Safeguards Included (`v2.0.1`)
+          - **5 GHz External PA/FEM Firmware Fix (`/etc/modules.conf`)**: Forces `options mt7615-common prefer_offload_fw=0` so `MT7613BEN`/`MT7663` (`14c3:7663`) loads router external-PA `mt7663_n9_rebb.bin` instead of client-offload `mt7663_n9_v3.bin` (which mutes 5 GHz TX/RX when `kmod-mt7663-firmware-sta` is installed). Verified live at `-48 dBm` / `866.7 Mbit/s` (2x2 VHT80 MCS 9) simultaneous AP + STA.
+          - **OpenWrt `ucode` `RTM_SETLINK` STA Bring-Up Fix (Resolves Upstream Issue #9)**: Patches `wdev_set_up()` and `netdev_macaddr_set()` in `/usr/share/hostap/common.uc` so empty netlink `ACK` replies (`null` with `rtnl.error() == null` in `ucode` `b885dd0f`) no longer abort `wpa_supplicant` with `Failed to bring up device phyX-staY: Could not set the interface flags`.
+          - **2.4 GHz RF PA Thermal Protection (`<= 14 dBm` or `0 mW` `--disable-2g`)**: Enforces a 14 dBm (25 mW) ceiling + `beacon_int=200` on `MT7592N` (`mt7603e`) and 18 dBm on 5 GHz via `99-jcow414-repeater` and `90-eeprom-pa-guard`, with `--disable-2g` supporting cool-running **5 GHz-Only AP + STA + Gigabit Ethernet** repeater mode.
+          - **PCIe STA No-Sleep & Auto-Discovering 2-Tier Watchdog**: Sets `pcie_aspm=off` in DTS `bootargs`, disables IEEE 802.11 `power_save` on STA hotplug (`95-mt76-sta-nosleep`), and runs a RAM-only 2-minute `repeater-watchdog.sh` (`ifup wwan` DHCP self-heal + 2-strike `wifi up` radio recovery).
+          - **Cooler Idle Operation & Pure 32-bit MIPS32r2**: Disables unused `&xpon` / `&xpon_phy` optical hardware in DTSI (~1.5-2 W less board heat), builds pure 32-bit MIPS32r2 (`CONFIG_USE_MIPS16` disabled), and includes `uboot-envtools` + `/usr/sbin/jcow414-bootbank.sh`. *(Note: On Linux 6.18, prefer a 10s physical power-off cold boot over warm `reboot` due to `openwrt/mt76#1154`.)*
 
           ### Image Selection & Quickstart After Flashing
           - **First-time install into `tclinux` (Bank 1)**: Use the `*-squashfs-tclinux.trx` image (leaves Bank 2 `tclinux_slave` factory stock firmware untouched).
@@ -172,7 +182,7 @@ jobs:
             ```sh
             /usr/sbin/configure-uplink.sh --band 5g --mode routed --ssid "YourMainRouter_5G" --psk "YourWiFiPassword"
             ```
-            *(Add `--disable-2g` for zero 2.4 GHz PA heat in 5 GHz-to-Ethernet bridge mode, or `--mode relay --lan-ip 192.168.1.2` for single-subnet `relayd`.)*
+            *(Add `--disable-2g` for cool-running 5 GHz-Only AP + STA + Gigabit Ethernet mode with zero 2.4 GHz PA heat, or `--mode relay --lan-ip 192.168.1.2` for single-subnet `relayd`.)*
 
           ### Verified SHA-256 Checksums
           NOTESEOF
