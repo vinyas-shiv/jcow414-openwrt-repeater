@@ -61,18 +61,37 @@ jobs:
           cp ../profile/scripts/*.sh ./files/usr/sbin/
           chmod +x ./files/usr/sbin/*.sh ./files/etc/uci-defaults/* ./files/etc/hotplug.d/ieee80211/* ./files/etc/hotplug.d/net/*
 
-          # Build from clean minimal repeater diffconfig (no jcow414.defconfig NAS/collectd/glib2 bloat!)
           cp ../profile/configs/jcow414-repeater.diffconfig .config
           make defconfig
 
           echo "=== Pre-Flight Kconfig Sanity Audit ==="
-          grep -q "^CONFIG_TARGET_airoha_en7528_DEVICE_jiofiber_jcow414=y" .config
-          ! grep -q "^CONFIG_USE_MIPS16=y" .config
-          grep -q "^CONFIG_PACKAGE_kmod-mt7663-firmware-sta=y" .config
-          grep -q "^CONFIG_PACKAGE_relayd=y" .config
-          ! grep -q "^CONFIG_PACKAGE_xpon-agent=y" .config
-          ! grep -q "^CONFIG_PACKAGE_glib2=y" .config
-          echo "[+] All 6 Kconfig stability assertions passed!"
+          assert_present() {
+            if ! grep -q "$1" .config; then
+              echo "FATAL: Expected '$1' in .config!"
+              exit 1
+            fi
+          }
+          assert_absent() {
+            if grep -q "$1" .config; then
+              echo "FATAL: Forbidden '$1' found in .config!"
+              grep -n "$1" .config || true
+              exit 1
+            fi
+          }
+
+          assert_present "^CONFIG_TARGET_airoha_en7528_DEVICE_jiofiber_jcow414=y"
+          assert_present "^CONFIG_CCACHE=y"
+          assert_present "^CONFIG_PACKAGE_kmod-mt7663-firmware-sta=y"
+          assert_present "^CONFIG_PACKAGE_relayd=y"
+          assert_absent "^CONFIG_USE_MIPS16=y"
+          assert_absent "^CONFIG_PACKAGE_xpon-agent=y"
+          assert_absent "^CONFIG_PACKAGE_glib2=y"
+          assert_absent "^CONFIG_PACKAGE_irqbalance=y"
+          if ! grep -q "no-mips16" feeds/packages/libs/glib2/Makefile; then
+            echo "FATAL: Expected no-mips16 in glib2 Makefile!"
+            exit 1
+          fi
+          echo "[+] All 9 strict Kconfig & Makefile stability assertions passed!"
 
       - name: Download Sources
         working-directory: openwrt
