@@ -1,0 +1,14 @@
+#!/bin/sh
+# Prevents EcoNet EN7528 PCIe + MT7663/MT7603 STA firmware sleep wedge (openwrt/mt76#690)
+# mac80211 enables IEEE 802.11 power_save by default on STA VIFs, causing MCU timeouts.
+
+[ "${ACTION:-}" = "add" ] || exit 0
+[ -n "${INTERFACE:-}" ] || exit 0
+
+case "$INTERFACE" in
+    *sta*|wlan*)
+        if iw dev "$INTERFACE" info 2>/dev/null | grep -q "type managed"; then
+            iw dev "$INTERFACE" set power_save off 2>/dev/null &&                 logger -t sta-nosleep "Disabled IEEE 802.11 power_save on ${INTERFACE} to prevent PCIe MCU timeout."
+        fi
+        ;;
+esac

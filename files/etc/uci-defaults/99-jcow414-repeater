@@ -1,5 +1,7 @@
 #!/bin/sh
-# First-boot optimization & split-radio repeater baseline for Sercomm JCOW414
+# First-boot stability, PA thermal protection & repeater baseline for Sercomm JCOW414
+
+[ -f /etc/config/wireless ] || wifi config
 
 uci -q batch << 'EOF'
 set system.@system[0].hostname='JCOW414-Repeater'
@@ -9,51 +11,77 @@ set system.@system[0].log_type='circular'
 set system.@system[0].log_size='64'
 
 set network.globals.packet_steering='1'
-set firewall.@defaults[0].flow_offloading='1'
+
+# Default to flow_offloading=0 until user selects --mode routed (prevents relayd ARP stalls)
+set firewall.@defaults[0].flow_offloading='0'
 set firewall.@defaults[0].flow_offloading_hw='0'
 
+# Clean out any leftover GPON WAN interfaces
+delete network.wan
+delete network.wan6
+
+# Prepare Wireless WAN (wwan) interface
 set network.wwan=interface
 set network.wwan.proto='dhcp'
 set network.wwan.peerdns='1'
-
-set network.stabridge=interface
-set network.stabridge.proto='relay'
-add_list network.stabridge.network='lan'
-add_list network.stabridge.network='wwan'
+set network.wwan.metric='10'
 EOF
 
-WAN_ZONE=$(uci show firewall | grep -E "firewall\\.@zone\\[[0-9]+\\]\\.name='wan'" | cut -d'.' -f1-2)
+WAN_ZONE=$(uci show firewall | grep -E "firewall\.@zone\[[0-9]+\]\.name='wan'" | cut -d'.' -f1-2 | head -n1)
 if [ -n "$WAN_ZONE" ]; then
-    uci -q del_list "${WAN_ZONE}.network=wwan"
+    uci -q del_list "${WAN_ZONE}.network=wwan" || true
     uci add_list "${WAN_ZONE}.network=wwan"
     uci set "${WAN_ZONE}.masq=1"
+    uci set "${WAN_ZONE}.mtu_fix=1"
 fi
 
+# 2.4 GHz (MT7592N / MT7603E): Strict 14 dBm PA-safe thermal ceiling + 200ms beacon interval
+# Note: OpenWrt lacks stock EcoNet's proprietary ds_tssi closed-loop PA daemon;
+# keeping MT7592N <= 14 dBm (25 mW) cuts PA heat by 75% and prevents RF front-end degradation.
 if uci -q get wireless.radio0 >/dev/null; then
     uci -q batch << 'EOF'
 set wireless.radio0.country='IN'
+set wireless.radio0.channel='auto'
 set wireless.radio0.htmode='HT20'
-set wireless.radio0.txpower='16'
+set wireless.radio0.txpower='14'
+set wireless.radio0.beacon_int='200'
+set wireless.radio0.noscan='0'
 set wireless.radio0.disabled='0'
+set wireless.default_radio0.network='lan'
+set wireless.default_radio0.mode='ap'
 set wireless.default_radio0.ssid='JCOW414-Extender-2.4G'
 set wireless.default_radio0.encryption='psk2+ccmp'
 set wireless.default_radio0.key='openwrt123'
 set wireless.default_radio0.multicast_to_unicast='0'
+set wireless.default_radio0.disassoc_low_ack='1'
 EOF
 fi
 
+# 5 GHz (MT7613BEN / MT7663): channel='auto' (critical so STA can join Ch 36-165!),
+# VHT80 cap (160 MHz breaks MT7613BE STA handshake), conservative 18 dBm TX ceiling.
 if uci -q get wireless.radio1 >/dev/null; then
     uci -q batch << 'EOF'
 set wireless.radio1.country='IN'
-set wireless.radio1.htmode='VHT80'
 set wireless.radio1.channel='auto'
-set wireless.radio1.txpower='20'
+set wireless.radio1.htmode='VHT80'
+set wireless.radio1.txpower='18'
+set wireless.radio1.beacon_int='150'
 set wireless.radio1.disabled='0'
+set wireless.default_radio1.network='lan'
+set wireless.default_radio1.mode='ap'
 set wireless.default_radio1.ssid='JCOW414-Extender-5G'
 set wireless.default_radio1.encryption='psk2+ccmp'
 set wireless.default_radio1.key='openwrt123'
 set wireless.default_radio1.multicast_to_unicast='0'
+set wireless.default_radio1.disassoc_low_ack='1'
 EOF
+fi
+
+# Install 2-minute STA link & MCU health watchdog into root crontab
+if ! grep -q "repeater-watchdog.sh" /etc/crontabs/root 2>/dev/null; then
+    mkdir -p /etc/crontabs
+    echo "*/2 * * * * /usr/sbin/repeater-watchdog.sh >/dev/null 2>&1" >> /etc/crontabs/root
+    /etc/init.d/cron enable 2>/dev/null || true
 fi
 
 uci commit

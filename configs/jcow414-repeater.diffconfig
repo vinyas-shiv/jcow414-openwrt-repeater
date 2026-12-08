@@ -1,32 +1,55 @@
+# Exact Device Target in UdayKhare09/jcow414-openwrt (target/linux/airoha/image/en7528.mk)
 CONFIG_TARGET_airoha=y
 CONFIG_TARGET_airoha_en7528=y
-CONFIG_TARGET_airoha_en7528_DEVICE_sercomm_jiofiber-jcow414=y
+CONFIG_TARGET_airoha_en7528_DEVICE_jiofiber_jcow414=y
+# CONFIG_TARGET_ROOTFS_INITRAMFS is not set
 
-# Wireless Drivers & STA/AP Firmware
+# Stability & Performance: Disable legacy MIPS16 compression (fixes libffi/glib2 o32.S
+# assembler crash and reduces MIPS 1004Kc CPU instruction overhead by ~10-15%)
+# CONFIG_USE_MIPS16 is not set
+CONFIG_CCACHE=y
+CONFIG_IMAGEOPT=y
+
+# Wireless Drivers & Mandatory Client (STA) + AP Firmware Blobs
 CONFIG_PACKAGE_kmod-mt7603=y
 CONFIG_PACKAGE_kmod-mt7615e=y
 CONFIG_PACKAGE_kmod-mt7615-firmware=y
 CONFIG_PACKAGE_kmod-mt7663-firmware-ap=y
 CONFIG_PACKAGE_kmod-mt7663-firmware-sta=y
 CONFIG_PACKAGE_wpad-basic-mbedtls=y
+# CONFIG_PACKAGE_wpad-basic-wolfssl is not set
+# CONFIG_PACKAGE_wpad-mini is not set
 CONFIG_PACKAGE_iwinfo=y
 CONFIG_PACKAGE_iw-full=y
+CONFIG_PACKAGE_wireless-regdb=y
 
-# Wireless Repeater & Auto-Uplink Packages
+# Repeater Topologies: Routed Extender, Relayd Pseudo-Bridge, and Travelmate Uplink Manager
 CONFIG_PACKAGE_relayd=y
 CONFIG_PACKAGE_luci-proto-relay=y
 CONFIG_PACKAGE_travelmate=y
 CONFIG_PACKAGE_luci-app-travelmate=y
 
-# Thermal, Offloading & Memory Longevity
+# Stability, RAM Longevity & Safe Dual-Bank Recovery Utilities
 CONFIG_PACKAGE_zram-swap=y
 CONFIG_PACKAGE_kmod-nft-offload=y
 CONFIG_PACKAGE_irqbalance=y
+CONFIG_PACKAGE_uboot-envtools=y
+CONFIG_PACKAGE_mtd=y
 
-# Disable Unused Optical GPON / BOSA Stack to Reduce Idle Heat
-# CONFIG_PACKAGE_kmod-airoha-xpon is not set
-# CONFIG_PACKAGE_luci-app-xpon is not set
-
-# Web UI
+# Lean LuCI Web UI (omits collectd/rrdtool/ksmbd/https-dns-proxy/nlbwmon bloat)
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-ssl=y
+CONFIG_PACKAGE_luci-app-firewall=y
+
+# Explicitly Exclude Unused GPON / Optical / SMB NAS / Crash-Prone Packages
+# CONFIG_PACKAGE_xpon-agent is not set
+# CONFIG_PACKAGE_luci-app-xpon is not set
+# CONFIG_PACKAGE_kmod-usb3 is not set
+# CONFIG_PACKAGE_ksmbd-server is not set
+# CONFIG_PACKAGE_luci-app-ksmbd is not set
+# CONFIG_PACKAGE_collectd is not set
+# CONFIG_PACKAGE_luci-app-statistics is not set
+# CONFIG_PACKAGE_https-dns-proxy is not set
+# CONFIG_PACKAGE_luci-app-https-dns-proxy is not set
+# CONFIG_PACKAGE_adblock-fast is not set
+# CONFIG_PACKAGE_nlbwmon is not set

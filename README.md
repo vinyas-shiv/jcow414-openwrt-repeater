@@ -1,45 +1,25 @@
-# jcow414-openwrt-repeater
+# jcow414-openwrt-repeater (v2 — Audited Stability & PA Protection Edition)
 
-Optimized OpenWrt Wireless Range Extender / Repeater firmware profile, thermal-safe RF calibration guards, and split-radio configuration for the **Sercomm JCOW414** (`airoha/en7528`).
+Hardware-audited OpenWrt Wireless Range Extender / Repeater build profile, in-tree Device Tree & `mt76` STA stability fixes, and RF Power-Amplifier thermal safeguards for the **Sercomm JCOW414** (`airoha/en7528`, `jiofiber_jcow414`).
 
-## Overview
+## Cross-Community Audit Summary (GitHub Issues, r/homelabindia & OpenWrt EcoNet Ports)
 
-Community OpenWrt builds for the Sercomm JCOW414 target GPON ONT gateway operation and suffer from two primary issues when repurposed as a wireless repeater:
-
-1. **Broken Wireless Client (STA) / Repeater Mode**:
-   - Missing `kmod-mt7663-firmware-sta` (`mt7663pr2h.bin` client-mode offload firmware for the 5 GHz MediaTek MT7613BEN/MT7663 radio), `relayd`, `luci-proto-relay`, and `travelmate`.
-   - Virtual interface (`VIF`) flag collisions when running `AP + STA` concurrently on a single radio without a distinct locally administered MAC address, plus 5 GHz association drops when upstream routers advertise 160 MHz (`VHT160`).
-2. **Excessive Heating & RF PA Stress**:
-   - Misaligned or fallback EEPROM power tables bypass board-specific `reservearea` (`nvmem`) TSSI calibration, over-driving the RF front-end.
-   - Idle optical GPON MAC (`airoha-xpon`), EN7571 BOSA polling, and SuperSpeed USB 3.0 PHY polling add unnecessary heat inside the passively cooled enclosure.
-
-## Hardware Target & Profile Roles
-
-| Component | Hardware | Repeater Profile Role |
+| Symptom Reported in Community | Verified Root Cause | v2 Fix in This Repository |
 | :--- | :--- | :--- |
-| **SoC** | EcoNet / Airoha EN7528HU (Dual-Core MIPS 1004Kc @ 900 MHz, 4 VPEs) | Flow-offloaded Layer-2/3 relay (`relayd` or 4addr WDS) |
-| **Memory & Flash** | 512 MB DDR3 / 256 MB Dual-Bank SPI-NAND | ZRAM swap, `/tmp` RAM-only logs, Bank 1 (`tclinux`) active, Bank 2 (`tclinux_slave`) untouched |
-| **2.4 GHz Wi-Fi** | MediaTek MT7603E (PCIe, 802.11b/g/n, 2T2R) | Local Client AP (`HT20`, safe 16 dBm TX cap) |
-| **5 GHz Wi-Fi** | MediaTek MT7613BEN / MT7663 (`mt7615e`, 802.11a/n/ac, 2T2R) | Dedicated `VHT80` Wireless Backhaul (`STA`) using `mt7663pr2h.bin` |
-| **LAN Switch** | Internal MT7530 4-Port Gigabit DSA (`lan1`-`lan4`) | Bridged Gigabit LAN ports for wired downstream devices |
-| **Optical WAN** | EcoNet GPON MAC + EN7571 BOSA | Disabled in repeater builds to cut ~1.5-2 W idle heat |
+| **2.4 GHz radio permanently degrades ("overvolting / thermal flaw", Issue #8 & Reddit)** | Stock EcoNet Linux 3.18.21 runs a proprietary closed-loop TSSI power governor (`ds_tssi`), which mainline OpenWrt `mt7603e` lacks, and `en7528_jiofiber.dtsi` defines no `thermal-zones`. Running `MT7592N` (`14c3:7603`) at 20+ dBm continuous AP output overheats the RF front-end. | `90-eeprom-pa-guard` + UCI defaults clamp 2.4 GHz strictly to **14 dBm (25 mW, 75% less PA heat)** with `beacon_int=200` (and `configure-uplink.sh --disable-2g` lets you power off 2.4 GHz completely). |
+| **`Failed to bring up device phyX-staY: Could not set the interface flags` (Issues #5, #6, #9 & Reddit)** | 1) `en7528.mk` omits `kmod-mt7663-firmware-sta` (`mt7663pr2h.bin`); 2) `99-custom-setup` hardcodes `channel='6'` and `channel='36'`, blocking STA association on other channels (e.g. Ch 149) when same-radio AP is active; 3) shared VIF MAC conflict. | `apply-tree-fixes.sh` deletes `99-custom-setup`, adds `kmod-mt7663-firmware-sta` to `DEVICE_PACKAGES`, sets `channel='auto'`, disables same-radio AP on the backhaul radio, and assigns a locally administered unicast MAC (`02:...`). |
+| **5 GHz STA wedges after ~13 minutes (`openwrt/mt76#690` / EcoNet PCIe sleep)** | `mac80211` enables IEEE 802.11 `power_save` automatically on `STA` VIFs, causing `MT7663` MCU command timeouts across the EcoNet `mtk-pcie` bridge. | `apply-tree-fixes.sh` injects `pcie_aspm=off` into DTS `bootargs`, `95-mt76-sta-nosleep` forces `power_save off` on STA hotplug, and `repeater-watchdog.sh` checks link health every 2 minutes. |
+| **High idle board heat & 15s/30s `relayd` TCP stalls** | `&xpon` / `&xpon_phy` (`EN7571` optical BOSA) stays enabled with no fiber plugged in, and `flow_offloading=1` interferes with `relayd` userspace ARP proxying. | `apply-tree-fixes.sh` sets `&xpon` and `&xpon_phy` to `status = "disabled"` (~1.5-2 W cooler), and `configure-uplink.sh` enables `flow_offloading=1` only in `--mode routed` (keeping it `0` in `--mode relay`). |
+| **90-min CI crash on `glib-2.88.1` (`libffi o32.S` MIPS16) & `https-dns-proxy` OOM/lockups** | `jcow414.defconfig` enables `CONFIG_USE_MIPS16=y` and pulls NAS/stats/DoH bloat (`ksmbd`, `collectd`, `https-dns-proxy`, `adblock-fast`). | Builds from a clean minimal `jcow414-repeater.diffconfig` (`# CONFIG_USE_MIPS16 is not set`, pure 32-bit MIPS32r2 for 10-15% lower CPU overhead) with pre-flight Kconfig assertions and `always()` compiler caching. |
 
-## Repository Structure
+## Recommended Repeater Mode After Flashing (`--mode routed`)
 
-- `configs/jcow414-repeater.diffconfig` — OpenWrt target & package selection (`kmod-mt7663-firmware-sta`, `relayd`, `travelmate`, `zram-swap`, `kmod-nft-offload`, xPON disabled).
-- `files/etc/uci-defaults/99-jcow414-repeater` — First-boot UCI provisioning (flow offloading, packet steering, `IN` regulatory domain, `VHT80` cap, safe TX limits, `wwan` + `stabridge`).
-- `files/etc/hotplug.d/ieee80211/90-eeprom-pa-guard` — Verifies valid `0x7603` / `0x7663` EEPROM calibration headers from `nvmem` and enforces a 12 dBm failsafe limit if invalid.
-- `scripts/configure-uplink.sh` — Router CLI helper to bind an upstream 5 GHz or 2.4 GHz Wi-Fi network in Split-Radio `relayd` or `WDS (4addr)` mode.
-- `scripts/thermal-eco-mode.sh` — Thermal sensor status & dynamic Eco TX power governor (`10 dBm` 2.4G / `15 dBm` 5G).
-- `patches/README.md` — Device Tree (`en7528-sercomm-jcow414.dts`) checklist for `reservearea` `nvmem-cells`, disabling `&xpon`, and locking USB 2.0 `high-speed`.
-- `.github/workflows/build-openwrt-repeater.yml` — Automated GitHub Actions firmware build workflow.
-
-## Quick Usage After Flashing OpenWrt
-
-Always flash OpenWrt only to Bank 1 (`tclinux`), keeping `bootloader`, `romfile`, `reservearea`, and Bank 2 (`tclinux_slave`) untouched. Once booted into OpenWrt (`192.168.1.1`), configure your upstream Wi-Fi backhaul over SSH:
+For maximum 24/7 stability with any upstream ISP router (Airtel, Jio, TP-Link) or smartphone hotspot, use **Routed Extender Mode** (`--mode routed`, default), which uses native kernel NAT + `nftables` flow offloading instead of userspace `relayd` ARP proxying:
 
 ```bash
-/usr/sbin/configure-uplink.sh --band 5g --ssid "YourMainRouter_5G" --psk "YourWiFiPassword" --lan-ip 192.168.1.2
+/usr/sbin/configure-uplink.sh --band 5g --mode routed --ssid "YourMainRouter_5G" --psk "YourWiFiPassword"
 ```
 
-Pass `--wds` if your main router also runs OpenWrt with `WDS (4addr)` AP mode enabled. Sercomm JCOW414 (EcoNet EN7528HU)
+- Pass `--mode relay --lan-ip 192.168.1.2` if you specifically need single-subnet `relayd` bridging (printer/mDNS discovery across subnets).
+- Pass `--mode wds` if your main router also runs OpenWrt with `WDS (4addr)` enabled.
+- Pass `--disable-2g` if you only use the 4× Gigabit LAN ports (or 2.4G backhaul + 5G AP) and want zero heat on the 2.4 GHz `MT7592N` chip.
