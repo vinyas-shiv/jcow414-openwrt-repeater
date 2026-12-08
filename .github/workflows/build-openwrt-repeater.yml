@@ -11,9 +11,22 @@ on:
         description: 'Branch or commit SHA to build'
         required: true
         default: 'jcow414-main'
+      release_tag:
+        description: 'Optional GitHub Release tag to publish (e.g. v2.0.0)'
+        required: false
+        default: ''
+      publish_from_run_id:
+        description: 'Optional completed Run ID to publish without rebuilding'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
 
 jobs:
   build:
+    if: ${{ inputs.publish_from_run_id == '' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout Repeater Profile
@@ -34,8 +47,8 @@ jobs:
 
       - name: Clone JCOW414 OpenWrt Source Tree
         run: |
-          git clone --depth 1 --branch "${{ github.event.inputs.openwrt_ref || 'jcow414-main' }}" \
-            "${{ github.event.inputs.openwrt_repo || 'https://github.com/UdayKhare09/jcow414-openwrt' }}.git" openwrt
+          git clone --depth 1 --branch "${{ inputs.openwrt_ref || 'jcow414-main' }}" \
+            "${{ inputs.openwrt_repo || 'https://github.com/UdayKhare09/jcow414-openwrt' }}.git" openwrt
 
       - name: Restore OpenWrt Downloads & Compiler Cache
         uses: actions/cache/restore@v4
@@ -119,3 +132,60 @@ jobs:
             openwrt/bin/targets/airoha/en7528/*jcow414*
             openwrt/bin/targets/airoha/en7528/*tclinux*
             openwrt/bin/targets/airoha/en7528/sha256sums*
+
+  publish-release:
+    if: ${{ always() && inputs.release_tag != '' && (inputs.publish_from_run_id != '' || needs.build.result == 'success') }}
+    needs: [build]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      SOURCE_RUN_ID: ${{ inputs.publish_from_run_id || github.run_id }}
+    steps:
+      - name: Download Firmware Artifact & Publish GitHub Release
+        run: |
+          set -eu
+          mkdir -p dist_raw release_assets
+          gh run download "$SOURCE_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name jcow414-openwrt-repeater-firmware \
+            --dir dist_raw
+
+          find dist_raw -type f -exec cp -v {} release_assets/ \;
+          ls -lh release_assets/
+
+          SumsBlock=$(cd release_assets && sha256sum * | sort)
+          Title="JCOW414 OpenWrt Wireless Repeater ${RELEASE_TAG} (PA-Safe & Pure MIPS32r2)"
+
+          printf '## Sercomm JCOW414 OpenWrt Wireless Repeater Firmware (%s)\n\n' "$RELEASE_TAG" > release_notes.md
+          printf 'Audited split-radio Wireless Range Extender / Repeater firmware for the **Sercomm JCOW414** (`airoha/en7528`, `jiofiber_jcow414`), compiled in [Workflow Run #%s](https://github.com/%s/actions/runs/%s).\n\n' "$SOURCE_RUN_ID" "$GITHUB_REPOSITORY" "$SOURCE_RUN_ID" >> release_notes.md
+          cat << 'NOTESEOF' >> release_notes.md
+          ### Hardware & Stability Safeguards Included
+          - **2.4 GHz RF PA Thermal Protection (`<= 14 dBm`)**: Enforces a 14 dBm (25 mW) ceiling + `beacon_int=200` on `MT7592N` (`mt7603e`) and 18 dBm on 5 GHz `MT7613BEN`/`MT7663` via `99-jcow414-repeater` and `90-eeprom-pa-guard` (compensating for the absence of stock EcoNet's proprietary `ds_tssi` governor).
+          - **5 GHz `MT7663` Client (STA) Stability**: Bundles `kmod-mt7663-firmware-sta` (`mt7663pr2h.bin`), unlocks `channel='auto'`, sets `pcie_aspm=off` in Device Tree `bootargs`, disables IEEE 802.11 `power_save` on STA hotplug (`95-mt76-sta-nosleep`), and runs a 2-minute RAM-only `repeater-watchdog.sh`.
+          - **Cooler Idle Operation & Pure 32-bit MIPS32r2**: Disables unused `&xpon` / `&xpon_phy` optical hardware in DTSI (~1.5-2 W less board heat), builds pure 32-bit MIPS32 instructions (`CONFIG_USE_MIPS16` disabled), omits NAS/GPON/DoH bloat, and includes `uboot-envtools` + `/usr/sbin/jcow414-bootbank.sh`.
+
+          ### Image Selection & Quickstart After Flashing
+          - **First-time install into `tclinux` (Bank 1)**: Use the `*-squashfs-tclinux.trx` image (leaves Bank 2 `tclinux_slave` factory stock firmware untouched).
+          - **Upgrading from an existing OpenWrt install**: Use the `*-squashfs-sysupgrade.bin` image.
+          - **Configure Wireless Uplink over SSH (Routed Extender default)**:
+            ```sh
+            /usr/sbin/configure-uplink.sh --band 5g --mode routed --ssid "YourMainRouter_5G" --psk "YourWiFiPassword"
+            ```
+            *(Add `--disable-2g` for zero 2.4 GHz PA heat in 5 GHz-to-Ethernet bridge mode, or `--mode relay --lan-ip 192.168.1.2` for single-subnet `relayd`.)*
+
+          ### Verified SHA-256 Checksums
+          NOTESEOF
+          printf '```text\n%s\n```\n' "$SumsBlock" >> release_notes.md
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release_assets/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$Title" --notes-file release_notes.md --latest
+          else
+            gh release create "$RELEASE_TAG" release_assets/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$Title" \
+              --notes-file release_notes.md \
+              --latest
+          fi
