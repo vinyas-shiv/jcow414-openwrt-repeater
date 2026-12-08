@@ -5,11 +5,26 @@ set -eu
 OPENWRT_DIR="${1:-.}"
 cd "$OPENWRT_DIR"
 
-echo "[1/4] Removing conflicting GPON gateway first-boot script (99-custom-setup)..."
+echo "[1/5] Removing conflicting GPON gateway first-boot script (99-custom-setup)..."
 rm -f files/etc/uci-defaults/99-custom-setup
 rm -f files/usr/sbin/jiofiber-config
 
-echo "[2/4] Patching target/linux/airoha/image/en7528.mk DEVICE_PACKAGES for lean Repeater..."
+echo "[2/5] Patching target/linux/airoha Makefiles for lean Repeater..."
+AIROHA_MK="target/linux/airoha/Makefile"
+if [ -f "$AIROHA_MK" ]; then
+    python3 - "$AIROHA_MK" << 'PYEOF'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+txt = txt.replace("nand-utils \\\n\txpon-agent", "nand-utils")
+txt = txt.replace("xpon-agent", "")
+p.write_text(txt, encoding="utf-8")
+print("Removed xpon-agent default from", p)
+PYEOF
+fi
+
 EN7528_MK="target/linux/airoha/image/en7528.mk"
 if [ -f "$EN7528_MK" ]; then
     python3 - "$EN7528_MK" << 'PYEOF'
@@ -30,7 +45,7 @@ print("Patched DEVICE_PACKAGES in", p)
 PYEOF
 fi
 
-echo "[3/4] Patching en7528_jiofiber.dtsi: disable idle xPON/BOSA heat & disable PCIe ASPM sleep..."
+echo "[3/5] Patching en7528_jiofiber.dtsi: disable idle xPON/BOSA heat & disable PCIe ASPM sleep..."
 DTSI="target/linux/airoha/dts/en7528_jiofiber.dtsi"
 if [ -f "$DTSI" ]; then
     python3 - "$DTSI" << 'PYEOF'
@@ -41,7 +56,6 @@ from pathlib import Path
 p = Path(sys.argv[1])
 txt = p.read_text(encoding="utf-8")
 
-# 1. Disable xpon_phy and xpon nodes to save ~1.5-2W idle BOSA optical heat
 txt = re.sub(
     r'(&xpon_phy\s*\{\s*)status\s*=\s*"okay";',
     r'\1status = "disabled";',
@@ -53,7 +67,6 @@ txt = re.sub(
     txt,
 )
 
-# 2. Ensure pcie_aspm=off in chosen bootargs to prevent mt7615e/MT7663 STA MCU sleep timeouts
 if "pcie_aspm=off" not in txt:
     if 'bootargs = "' in txt:
         txt = txt.replace('bootargs = "', 'bootargs = "pcie_aspm=off ', 1)
@@ -65,11 +78,57 @@ print("Patched xPON status and PCIe ASPM in", p)
 PYEOF
 fi
 
-echo "[4/4] Forcing PKG_USE_MIPS16:=0 on glib2/libffi in feeds if present..."
-for mk in feeds/packages/libs/glib2/Makefile feeds/packages/libs/libffi/Makefile; do
-    if [ -f "$mk" ] && ! grep -q "PKG_USE_MIPS16:=0" "$mk"; then
-        sed -i '/include $(INCLUDE_DIR)\/package.mk/i PKG_USE_MIPS16:=0' "$mk" || true
-    fi
-done
+echo "[4/5] Disabling MIPS16 globally in toolchain/Config.in and include/target.mk..."
+if [ -f "toolchain/Config.in" ]; then
+    python3 - "toolchain/Config.in" << 'PYEOF'
+import re
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+txt = re.sub(
+    r'(config USE_MIPS16\s+bool[^\n]+\s+depends on HAS_MIPS16\s+)default y',
+    r'\1default n',
+    txt,
+)
+p.write_text(txt, encoding="utf-8")
+print("Set config USE_MIPS16 default n in", p)
+PYEOF
+fi
+
+if [ -f "include/target.mk" ]; then
+    python3 - "include/target.mk" << 'PYEOF'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+if "# FEATURES += mips16" not in txt:
+    txt = txt.replace("FEATURES += mips16", "# FEATURES += mips16")
+p.write_text(txt, encoding="utf-8")
+print("Removed mips16 feature flag in", p)
+PYEOF
+fi
+
+echo "[5/5] Adding PKG_BUILD_FLAGS:=no-mips16 to glib2 Makefile if feeds are installed..."
+GLIB_MK="feeds/packages/libs/glib2/Makefile"
+if [ -f "$GLIB_MK" ]; then
+    python3 - "$GLIB_MK" << 'PYEOF'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+txt = txt.replace("PKG_USE_MIPS16:=0\n", "")
+if "no-mips16" not in txt:
+    if "PKG_BUILD_FLAGS:=" in txt:
+        txt = txt.replace("PKG_BUILD_FLAGS:=", "PKG_BUILD_FLAGS:=no-mips16 ", 1)
+    else:
+        txt = txt.replace("include $(INCLUDE_DIR)/package.mk", "PKG_BUILD_FLAGS:=no-mips16\ninclude $(INCLUDE_DIR)/package.mk", 1)
+p.write_text(txt, encoding="utf-8")
+print("Added no-mips16 to PKG_BUILD_FLAGS in", p)
+PYEOF
+fi
 
 echo "[+] All JCOW414 repeater tree fixes applied cleanly."
