@@ -1,0 +1,32 @@
+CONFIG_TARGET_airoha=y
+CONFIG_TARGET_airoha_en7528=y
+CONFIG_TARGET_airoha_en7528_DEVICE_sercomm_jcow414=y
+
+# Wireless Drivers & STA/AP Firmware
+CONFIG_PACKAGE_kmod-mt7603=y
+CONFIG_PACKAGE_kmod-mt7615e=y
+CONFIG_PACKAGE_kmod-mt7615-firmware=y
+CONFIG_PACKAGE_kmod-mt7663-firmware-ap=y
+CONFIG_PACKAGE_kmod-mt7663-firmware-sta=y
+CONFIG_PACKAGE_wpad-basic-mbedtls=y
+CONFIG_PACKAGE_iwinfo=y
+CONFIG_PACKAGE_iw-full=y
+
+# Wireless Repeater & Auto-Uplink Packages
+CONFIG_PACKAGE_relayd=y
+CONFIG_PACKAGE_luci-proto-relay=y
+CONFIG_PACKAGE_travelmate=y
+CONFIG_PACKAGE_luci-app-travelmate=y
+
+# Thermal, Offloading & Memory Longevity
+CONFIG_PACKAGE_zram-swap=y
+CONFIG_PACKAGE_kmod-nft-offload=y
+CONFIG_PACKAGE_irqbalance=y
+
+# Disable Unused Optical GPON / BOSA Stack to Reduce Idle Heat
+# CONFIG_PACKAGE_kmod-airoha-xpon is not set
+# CONFIG_PACKAGE_luci-app-xpon is not set
+
+# Web UI
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-ssl=y
