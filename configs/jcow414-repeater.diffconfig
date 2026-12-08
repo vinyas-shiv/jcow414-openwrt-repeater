@@ -1,6 +1,6 @@
 CONFIG_TARGET_airoha=y
 CONFIG_TARGET_airoha_en7528=y
-CONFIG_TARGET_airoha_en7528_DEVICE_sercomm_jcow414=y
+CONFIG_TARGET_airoha_en7528_DEVICE_sercomm_jiofiber-jcow414=y
 
 # Wireless Drivers & STA/AP Firmware
 CONFIG_PACKAGE_kmod-mt7603=y
