@@ -1,0 +1,60 @@
+#!/bin/sh
+# First-boot optimization & split-radio repeater baseline for Sercomm JCOW414
+
+uci -q batch << 'EOF'
+set system.@system[0].hostname='JCOW414-Repeater'
+set system.@system[0].zonename='Asia/Kolkata'
+set system.@system[0].timezone='IST-5:30'
+set system.@system[0].log_type='circular'
+set system.@system[0].log_size='64'
+
+set network.globals.packet_steering='1'
+set firewall.@defaults[0].flow_offloading='1'
+set firewall.@defaults[0].flow_offloading_hw='0'
+
+set network.wwan=interface
+set network.wwan.proto='dhcp'
+set network.wwan.peerdns='1'
+
+set network.stabridge=interface
+set network.stabridge.proto='relay'
+add_list network.stabridge.network='lan'
+add_list network.stabridge.network='wwan'
+EOF
+
+WAN_ZONE=$(uci show firewall | grep -E "firewall\\.@zone\\[[0-9]+\\]\\.name='wan'" | cut -d'.' -f1-2)
+if [ -n "$WAN_ZONE" ]; then
+    uci -q del_list "${WAN_ZONE}.network=wwan"
+    uci add_list "${WAN_ZONE}.network=wwan"
+    uci set "${WAN_ZONE}.masq=1"
+fi
+
+if uci -q get wireless.radio0 >/dev/null; then
+    uci -q batch << 'EOF'
+set wireless.radio0.country='IN'
+set wireless.radio0.htmode='HT20'
+set wireless.radio0.txpower='16'
+set wireless.radio0.disabled='0'
+set wireless.default_radio0.ssid='JCOW414-Extender-2.4G'
+set wireless.default_radio0.encryption='psk2+ccmp'
+set wireless.default_radio0.key='openwrt123'
+set wireless.default_radio0.multicast_to_unicast='0'
+EOF
+fi
+
+if uci -q get wireless.radio1 >/dev/null; then
+    uci -q batch << 'EOF'
+set wireless.radio1.country='IN'
+set wireless.radio1.htmode='VHT80'
+set wireless.radio1.channel='auto'
+set wireless.radio1.txpower='20'
+set wireless.radio1.disabled='0'
+set wireless.default_radio1.ssid='JCOW414-Extender-5G'
+set wireless.default_radio1.encryption='psk2+ccmp'
+set wireless.default_radio1.key='openwrt123'
+set wireless.default_radio1.multicast_to_unicast='0'
+EOF
+fi
+
+uci commit
+exit 0
