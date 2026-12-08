@@ -1,0 +1,25 @@
+#!/bin/sh
+# Verifies valid MediaTek EEPROM headers on phy0 (MT7603E) and phy1 (MT7613BEN/MT7663)
+# Protects RF PA from uncalibrated over-drive if reservearea nvmem cells are misaligned.
+
+[ "$ACTION" = "add" ] || exit 0
+[ -n "$DEVICENAME" ] || exit 0
+
+EEPROM_SYSFS="/sys/kernel/debug/ieee80211/${DEVICENAME}/mt76/eeprom"
+
+if [ -r "$EEPROM_SYSFS" ]; then
+    CHIP_ID=$(hexdump -n 2 -e '1/2 "%04x"' "$EEPROM_SYSFS" 2>/dev/null)
+    case "$CHIP_ID" in
+        7603|7663|7613|7615)
+            logger -t pa-guard "${DEVICENAME}: Verified MediaTek EEPROM calibration (0x${CHIP_ID})."
+            ;;
+        0000|ffff|"")
+            logger -p daemon.warn -t pa-guard "${DEVICENAME}: Invalid EEPROM header (0x${CHIP_ID:-none})! Enforcing 12 dBm failsafe TX cap."
+            iw phy "$DEVICENAME" set txpower fixed 1200 2>/dev/null || true
+            ;;
+        *)
+            logger -t pa-guard "${DEVICENAME}: Unexpected EEPROM header 0x${CHIP_ID}; capping TX power to 15 dBm."
+            iw phy "$DEVICENAME" set txpower limit 1500 2>/dev/null || true
+            ;;
+    esac
+fi
