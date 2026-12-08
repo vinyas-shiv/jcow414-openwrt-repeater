@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       openwrt_repo:
-        description: 'OpenWrt repository URL'
+        description: 'OpenWrt repository URL with JCOW414 airoha/en7528 target'
         required: true
-        default: 'https://github.com/openwrt/openwrt.git'
+        default: 'https://github.com/UdayKhare09/jcow414-openwrt'
       openwrt_ref:
         description: 'Branch or tag to build'
         required: true
-        default: 'openwrt-25.12'
+        default: 'jcow414-main'
 
 jobs:
   build:
@@ -31,21 +31,25 @@ jobs:
             gcc-multilib g++-multilib gettext git libncurses5-dev libssl-dev \
             python3-setuptools rsync swig unzip zlib1g-dev file wget
 
-      - name: Clone OpenWrt Source Tree
+      - name: Clone JCOW414 OpenWrt Source Tree
         run: |
-          git clone --depth 1 --branch "${{ github.event.inputs.openwrt_ref || 'openwrt-25.12' }}" \
-            "${{ github.event.inputs.openwrt_repo || 'https://github.com/openwrt/openwrt.git' }}" openwrt
+          git clone --depth 1 --branch "${{ github.event.inputs.openwrt_ref || 'jcow414-main' }}" \
+            "${{ github.event.inputs.openwrt_repo || 'https://github.com/UdayKhare09/jcow414-openwrt' }}.git" openwrt
 
       - name: Apply Repeater Profile & Update Feeds
         working-directory: openwrt
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          cp -r ../profile/files ./files
           mkdir -p ./files/usr/sbin
+          cp -r ../profile/files/* ./files/
           cp ../profile/scripts/*.sh ./files/usr/sbin/
           chmod +x ./files/usr/sbin/*.sh ./files/etc/uci-defaults/* ./files/etc/hotplug.d/ieee80211/*
-          cp ../profile/configs/jcow414-repeater.diffconfig .config
+          if [ -f jcow414.defconfig ]; then
+            cat jcow414.defconfig ../profile/configs/jcow414-repeater.diffconfig > .config
+          else
+            cp ../profile/configs/jcow414-repeater.diffconfig .config
+          fi
           make defconfig
 
       - name: Download Sources & Compile Firmware
@@ -60,4 +64,5 @@ jobs:
           name: jcow414-openwrt-repeater-firmware
           path: |
             openwrt/bin/targets/airoha/en7528/*jcow414*
-            openwrt/bin/targets/airoha/en7528/sha256sums
+            openwrt/bin/targets/airoha/en7528/*tclinux*
+            openwrt/bin/targets/airoha/en7528/sha256sums*
